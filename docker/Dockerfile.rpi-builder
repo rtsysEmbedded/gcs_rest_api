@@ -1,0 +1,37 @@
+# docker/Dockerfile.rpi-builder
+# Multi-stage cross-compile environment for Raspberry Pi ARM64
+FROM ubuntu:24.04 AS builder
+
+# Avoid interactive prompts
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install cross-compile tools and dependencies
+RUN apt-get update && apt-get install -y \
+    cmake ninja-build git curl \
+    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js for SvelteKit build
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+# Build frontend
+RUN cd gui/web && npm ci && npm run build
+
+# Cross-compile backend
+RUN cmake -B build-rpi \
+      -GNinja \
+      -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-rpi-arm64.cmake \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGCS_MOCK_MAVSDK=ON \
+    && cmake --build build-rpi
+
+# ── Output stage ─────────────────────────────────────────────────────────────
+FROM scratch AS output
+COPY --from=builder /src/build-rpi/api/gcs_server /gcs_server
+COPY --from=builder /src/gui/web/build /www

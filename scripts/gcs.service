@@ -1,0 +1,24 @@
+[Unit]
+Description=GCS — Ground Control Station
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/gcs
+ExecStart=/opt/gcs/gcs_server \
+    --port 80 \
+    --device udp://:14550 \
+    --www /opt/gcs/www
+
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# Allow binding to port 80 without root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target
