@@ -32,6 +32,9 @@ public:
     virtual CommandResult takeoff(float altitude_m) = 0;
     virtual CommandResult land() = 0;
 
+    // RC override — forward gamepad channels (50Hz)
+    virtual void send_rc_channels(const std::vector<uint16_t>& channels) = 0;
+
     // Mission
     virtual bool upload_mission(const std::vector<WaypointData>& waypoints) = 0;
     virtual std::vector<WaypointData> download_mission() = 0;

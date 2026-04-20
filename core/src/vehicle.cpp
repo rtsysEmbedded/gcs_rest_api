@@ -63,6 +63,9 @@ public:
     std::vector<WaypointData> download_mission() override {
         std::lock_guard<std::mutex> lk(mtx_); return mission_;
     }
+    void send_rc_channels(const std::vector<uint16_t>& ch) override {
+        spdlog::trace("[Mock] RC CH1:{} CH2:{} CH3:{} CH4:{}", ch[0], ch[1], ch[2], ch[3]);
+    }
     CommandResult start_mission() override {
         std::lock_guard<std::mutex> lk(mtx_); telem_.mode = "AUTO";
         return CommandResult::Success;
@@ -123,6 +126,7 @@ std::unique_ptr<IVehicle> create_vehicle() { return std::make_unique<MockVehicle
 #include <mavsdk/plugins/action/action.h>
 #include <mavsdk/plugins/telemetry/telemetry.h>
 #include <mavsdk/plugins/mission/mission.h>
+#include <mavsdk/plugins/mavlink_passthrough/mavlink_passthrough.h>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -154,9 +158,10 @@ public:
         }
         if (!system_) { spdlog::error("[MAVSDK] No autopilot found"); return false; }
 
-        telemetry_ = std::make_shared<mavsdk::Telemetry>(system_);
-        action_    = std::make_shared<mavsdk::Action>(system_);
-        mission_p_ = std::make_shared<mavsdk::Mission>(system_);
+        telemetry_    = std::make_shared<mavsdk::Telemetry>(system_);
+        action_       = std::make_shared<mavsdk::Action>(system_);
+        mission_p_    = std::make_shared<mavsdk::Mission>(system_);
+        passthrough_  = std::make_shared<mavsdk::MavlinkPassthrough>(system_);
         subscribe_telemetry();
         connected_ = true;
         spdlog::info("[MAVSDK] Vehicle connected!");
@@ -224,6 +229,27 @@ public:
         return wps;
     }
 
+    void send_rc_channels(const std::vector<uint16_t>& ch) override {
+        if (!passthrough_) return;
+        // Build MAVLink RC_CHANNELS_OVERRIDE message
+        mavlink_message_t msg;
+        auto pad = [&](int i) -> uint16_t {
+            return (i < (int)ch.size()) ? ch[i] : 0;
+        };
+        mavlink_msg_rc_channels_override_pack(
+            passthrough_->get_our_sysid(),
+            passthrough_->get_our_compid(),
+            &msg,
+            system_->get_system_id(), // target system
+            1,                         // target component (autopilot)
+            pad(0), pad(1), pad(2), pad(3),
+            pad(4), pad(5), pad(6), pad(7),
+            pad(8), pad(9), pad(10), pad(11),
+            pad(12), pad(13), pad(14), pad(15),
+            0, 0  // buttons (not used)
+        );
+        passthrough_->send_message(msg);
+    }
     CommandResult start_mission() override {
         auto r = mission_p_->start_mission();
         return r == mavsdk::Mission::Result::Success ? CommandResult::Success : CommandResult::Failed;
@@ -298,11 +324,12 @@ private:
         }
     }
 
-    mavsdk::Mavsdk                     mavsdk_;
-    std::shared_ptr<mavsdk::System>    system_;
-    std::shared_ptr<mavsdk::Telemetry> telemetry_;
-    std::shared_ptr<mavsdk::Action>    action_;
-    std::shared_ptr<mavsdk::Mission>   mission_p_;
+    mavsdk::Mavsdk                                   mavsdk_;
+    std::shared_ptr<mavsdk::System>                  system_;
+    std::shared_ptr<mavsdk::Telemetry>               telemetry_;
+    std::shared_ptr<mavsdk::Action>                  action_;
+    std::shared_ptr<mavsdk::Mission>                 mission_p_;
+    std::shared_ptr<mavsdk::MavlinkPassthrough>      passthrough_;
     bool                               connected_{false};
     mutable std::mutex                 mtx_;
     TelemetryData                      telem_;
